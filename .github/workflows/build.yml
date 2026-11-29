@@ -1,0 +1,130 @@
+
+name: Extract and Build NEX APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      # 1. Download repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Extract project ZIP
+      - name: Extract NEX project
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p extracted
+
+          if [ -f NEX.zip ]; then
+            unzip -oq NEX.zip -d extracted
+          else
+            echo "NEX.zip not found. Checking repository files."
+          fi
+
+          PROJECT_FILE=$(find . \
+            -type d \( -name .git -o -name .gradle -o -name build \) -prune -o \
+            -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: Android Gradle project not found."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android project: $PROJECT_DIR"
+
+      # 3. Install Java
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 4. Accept Android SDK licences automatically
+      - name: Accept Android SDK licences
+        shell: bash
+        run: |
+          set +e
+
+          yes | sdkmanager --licenses
+          RESULT=$?
+
+          echo "SDK licence acceptance command completed."
+          exit 0
+
+      # 5. Install required Android SDK
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      # 6. Configure Gradle
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 7. Build APK
+      - name: Compile Android application
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -e
+
+          if [ ! -f gradlew ]; then
+            echo "ERROR: Gradle wrapper not found."
+            exit 1
+          fi
+
+          chmod +x gradlew
+
+          ./gradlew --no-daemon clean assembleDebug
+
+      # 8. Find generated APK
+      - name: Collect APK files
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p release-apk
+
+          find "$PROJECT_DIR" \
+            -type f \
+            -path '*/build/outputs/apk/*/*.apk' \
+            -exec cp {} release-apk/ \;
+
+          if [ -z "$(ls -A release-apk)" ]; then
+            echo "ERROR: No APK files were generated."
+            exit 1
+          fi
+
+          ls -lh release-apk/
+
+      # 9. Upload APK
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEX-Android-APK
+          path: release-apk/*.apk
+          if-no-files-found: error
+          retention-days: 14
