@@ -89,11 +89,11 @@ jobs:
           sdkmanager --version
 
                 # 7. Accept Android SDK licenses
-      - name: Accept Android SDK licenses
+            - name: Accept Android SDK licenses
         shell: bash
         run: |
           set -e
-          yes | sdkmanager --licenses
+          sdkmanager --licenses < <(yes)
 
       # 8. Install Android SDK packages
       - name: Install Android SDK packages
